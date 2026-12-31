@@ -1,14 +1,17 @@
 //! Software rendering of the overlay into premultiplied ARGB. Glyphs are 8x16 VGA-style bitmaps
-//! scaled with area coverage, so the look is identical everywhere and needs no installed font.
+//! whose strokes are fitted to whole screen pixels, so text is sharp at every size and needs no
+//! installed font.
 //! Only the background is translucent: text stays solid at any opacity.
 
 const CELL_W: f32 = 106.0;
-const NARROW_W: f32 = 68.0;
+const NARROW_W: f32 = 72.0;
 const CELL_H: f32 = 48.0;
 const BAR_H: f32 = 22.0;
 const GRAPH_H: f32 = 46.0;
 /// Graphs share a row as long as each gets at least this much.
-const GRAPH_MIN_W: f32 = 90.0;
+const GRAPH_MIN_W: f32 = 108.0;
+/// Below this the letters no longer fit at one screen pixel per dot, and are smoothed instead.
+const SHARP_FROM: f32 = 0.8;
 const RADIUS: f32 = 6.0;
 
 pub struct Theme {
@@ -190,9 +193,9 @@ impl View {
             if i > 0 {
                 let inset = 8.0 * s;
                 if self.vertical {
-                    c.rect(x + inset, y, wf - inset, y + line, t.border, 1.0);
+                    c.sharp(x + inset, y, wf - inset, y + line, t.border, 1.0);
                 } else {
-                    c.rect(x, y + inset, x + line, y + ch as f32 - inset, t.border, 1.0);
+                    c.sharp(x, y + inset, x + line, y + ch as f32 - inset, t.border, 1.0);
                 }
             }
             // Status light: accent while running, amber when paused, red for alerts.
@@ -202,15 +205,16 @@ impl View {
                 _ => None,
             };
             if let Some(color) = light {
-                c.rect(x + 3.0 * s, y + 9.0 * s, x + 5.0 * s, y + ch as f32 - 9.0 * s, color, 1.0);
+                c.sharp(x + 3.0 * s, y + 9.0 * s, x + 5.0 * s, y + ch as f32 - 9.0 * s, color, 1.0);
             }
             let color = match cell.tone {
                 Tone::Normal => t.value,
                 Tone::Dim => mix(t.value, t.bg, 0.4),
                 Tone::Alert => t.alert,
             };
-            c.text(&cell.label, x + 10.0 * s, y + 5.0 * s, 0.85 * s, s, label, t.shadow);
-            c.text(&cell.value, x + 10.0 * s, y + 20.6 * s, 1.27 * s, 1.6 * s, color, t.shadow);
+            let left = x + 10.0 * s;
+            c.text(cell.label, left, y + 5.0 * s, &Type::new(0.85 * s, s, s), label, t.shadow);
+            c.text(&cell.value, left, y + 20.6 * s, &Type::new(1.27 * s, 1.6 * s, s), color, t.shadow);
         }
 
         let columns = self.graph_columns();
@@ -219,22 +223,26 @@ impl View {
             let (col, row) = (i % columns, i / columns);
             let (x, y) = ((col as f32 * gw).round(), top + self.cells_size().1 as f32 + row as f32 * gh);
             if col == 0 {
-                c.rect(8.0 * s, y, wf - 8.0 * s, y + line, t.border, 1.0);
+                c.sharp(8.0 * s, y, wf - 8.0 * s, y + line, t.border, 1.0);
             } else {
-                c.rect(x, y + 8.0 * s, x + line, y + gh - 8.0 * s, t.border, 1.0);
+                c.sharp(x, y + 8.0 * s, x + line, y + gh - 8.0 * s, t.border, 1.0);
             }
             let color = if g.alert { t.alert } else { t.accent };
             c.graph(g, [x + 10.0 * s, y + 21.0 * s, x + gw - 9.0 * s, y + gh - 6.0 * s], 2.0 * s, color, t.border);
-            let k = 0.75 * s;
-            c.text(g.label, x + 10.0 * s, y + 5.0 * s, k, k, label, t.shadow);
-            let width = g.note.chars().count() as f32 * 8.0 * k;
-            c.text(&g.note, x + gw - 9.0 * s - width, y + 5.0 * s, k, k, label, t.shadow);
+            let small = Type::new(0.75 * s, 0.75 * s, s);
+            let (left, right) = (x + 10.0 * s, x + gw - 9.0 * s);
+            c.text(g.label, left, y + 5.0 * s, &small, label, t.shadow);
+            // Where "RAM max 14.2G" is too long, the number alone has to do.
+            let fits = |note: &str| left + small.width(g.label) + small.width(" ") / 2.0 + small.width(note) <= right;
+            let note = if fits(&g.note) { &g.note } else { g.note.rsplit(' ').next().unwrap_or_default() };
+            c.text(note, right - small.width(note), y + 5.0 * s, &small, label, t.shadow);
         }
 
         if self.bar != Bar::Hidden {
             let (y0, bh) = (self.bar_top() as f32, self.bar_height() as f32);
             let y_line = if self.bar == Bar::Above { bh - line } else { y0 };
             c.rect(line, y_line, wf - line, y_line + line, t.border, 1.0);
+            let dot = if s < SHARP_FROM { s } else { s.round() };
             let bw = self.bar_width() as f32 / ICONS.len() as f32;
             for (i, icon) in ICONS.iter().enumerate() {
                 let hot = self.hot == Some(i);
@@ -244,11 +252,11 @@ impl View {
                 }
                 let icon = if i == 0 && self.paused { &PLAY } else { icon };
                 let color = if hot { t.value } else { label };
-                let (ix, iy) = ((x + (bw - 9.0 * s) / 2.0).round(), (y0 + (bh - 9.0 * s) / 2.0).round());
+                let (ix, iy) = ((x + (bw - 9.0 * dot) / 2.0).round(), (y0 + (bh - 9.0 * dot) / 2.0).round());
                 for (r, bits) in icon.iter().enumerate() {
                     for (b, _) in bits.bytes().enumerate().filter(|(_, v)| *v == b'#') {
-                        let (px, py) = (ix + b as f32 * s, iy + r as f32 * s);
-                        c.rect(px, py, px + s, py + s, color, 1.0);
+                        let (px, py) = (ix + b as f32 * dot, iy + r as f32 * dot);
+                        c.rect(px, py, px + dot, py + dot, color, 1.0);
                     }
                 }
             }
@@ -298,6 +306,11 @@ impl Canvas {
         }
     }
 
+    /// A rectangle moved to whole pixels, for lines that must not blur.
+    fn sharp(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, color: u32, a: f32) {
+        self.rect(x0.round(), y0.round(), x1.round(), y1.round(), color, a);
+    }
+
     /// Line with a faint area below it, broken where points are missing.
     fn graph(&mut self, g: &Graph, [x0, y0, x1, y1]: [f32; 4], thick: f32, color: u32, base: u32) {
         self.rect(x0, y1, x1, y1 + (thick * 0.6).max(1.0), base, 1.0);
@@ -318,20 +331,21 @@ impl Canvas {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn text(&mut self, t: &str, x0: f32, y0: f32, sx: f32, sy: f32, color: u32, shadow: u32) {
+    fn text(&mut self, t: &str, x0: f32, y0: f32, f: &Type, color: u32, shadow: u32) {
+        let (x0, y0) = if f.sharp { (x0.round(), y0.round()) } else { (x0, y0) };
         // Coverage is summed first so that neighbouring font pixels join without seams.
         let mut cov = vec![0f32; self.w * self.h];
         for (i, ch) in t.chars().enumerate() {
             let Some((top, rows)) = glyph(ch) else { continue };
             for (r, bits) in rows.iter().enumerate() {
                 for b in (0..8).filter(|b| bits & (0x80 >> b) != 0) {
-                    let (l, t) = (x0 + (i * 8 + b) as f32 * sx, y0 + (top + r) as f32 * sy);
-                    self.cover([l, t, l + sx, t + sy], |x, y, k| cov[y * self.w + x] += k);
+                    let x = x0 + i as f32 * f.cols[8];
+                    let dot = [x + f.cols[b], y0 + f.rows[top + r], x + f.cols[b + 1], y0 + f.rows[top + r + 1]];
+                    self.cover(dot, |x, y, k| cov[y * self.w + x] += k);
                 }
             }
         }
-        let off = (sy * 0.7).round().max(1.0) as usize;
+        let off = (f.rows[16] / 16.0 * 0.7).round().max(1.0) as usize;
         for (color, off, a) in [(shadow, off, 0.55), (color, 0, 1.0)] {
             for y in off..self.h {
                 for x in off..self.w {
@@ -342,6 +356,56 @@ impl Canvas {
                 }
             }
         }
+    }
+}
+
+/// Where the columns and rows of the 8x16 dots of a letter fall on the screen.
+struct Type {
+    cols: [f32; 9],
+    rows: [f32; 17],
+    sharp: bool,
+}
+
+impl Type {
+    /// `sx`, `sy`: wanted size of a dot. `scale`: that of the whole overlay.
+    fn new(sx: f32, sy: f32, scale: f32) -> Type {
+        if scale < SHARP_FROM {
+            return Type { cols: std::array::from_fn(|i| i as f32 * sx), rows: std::array::from_fn(|i| i as f32 * sy), sharp: false };
+        }
+        // Vertical strokes are two columns wide and start anywhere. With widths alternating
+        // between a and b every one of them comes out as a + b pixels.
+        let letter = |stroke: i32| 4 * (stroke / 2) + 3 * (stroke - stroke / 2);
+        let room = 8.0 * sx;
+        let stroke = (2..).take_while(|n| (letter(*n) + 1) as f32 <= room * 1.13).last().unwrap_or(2);
+        let gap = (room.round() as i32 - letter(stroke)).clamp(1, stroke);
+        let width = |i: usize| match i {
+            7 => gap, // empty in every letter
+            _ if i % 2 == 0 => stroke / 2,
+            _ => stroke - stroke / 2,
+        };
+        // Horizontal strokes are one row high, and lie in these rows of a letter. All of them get
+        // the same height; the rest make up the difference.
+        let is_stroke = |i: usize| !matches!(i, 3 | 4 | 9 | 10);
+        let height = (10.0 * sy).round().max(10.0) as i32;
+        let (base, extra) = (height / 10, height % 10);
+        let row = |i: usize| {
+            base + match extra {
+                0 => 0,
+                1..=3 => matches!(i, 4 | 9) as i32,
+                4..=6 => is_stroke(i) as i32,
+                7..=8 => !matches!(i, 3 | 10) as i32,
+                _ => 1,
+            }
+        };
+        Type {
+            cols: std::array::from_fn(|i| (0..i).map(width).sum::<i32>() as f32),
+            rows: std::array::from_fn(|i| (0..i).map(row).sum::<i32>() as f32),
+            sharp: true,
+        }
+    }
+
+    fn width(&self, t: &str) -> f32 {
+        t.chars().count() as f32 * self.cols[8]
     }
 }
 
@@ -408,7 +472,7 @@ fn glyph(c: char) -> Option<(usize, &'static [u8])> {
         'T' => (2, &[0x7E, 0x7E, 0x5A, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3C]),
         'U' => (2, &[0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0xC6, 0x7C]),
         '-' => (8, &[0x7E]),
-        ':' => (4, &[0x18, 0x18, 0x00, 0x00, 0x00, 0x18, 0x18]),
+        ':' => (4, &[0x18, 0x18, 0x00, 0x00, 0x18, 0x18]),
         'A' => (2, &[0x10, 0x38, 0x6C, 0xC6, 0xC6, 0xFE, 0xC6, 0xC6, 0xC6, 0xC6]),
         'B' => (2, &[0xFC, 0x66, 0x66, 0x66, 0x7C, 0x66, 0x66, 0x66, 0x66, 0xFC]),
         'D' => (2, &[0xF8, 0x6C, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x6C, 0xF8]),
@@ -510,6 +574,26 @@ mod tests {
         assert!(!(48..94).any(|y| green(330, y)), "nothing where nothing was measured");
     }
 
+    /// Every pixel of a letter is either on or off, and equal strokes are equally thick.
+    #[test]
+    fn text_is_sharp_at_every_scale() {
+        for percent in (80..=400).step_by(5) {
+            let s = percent as f32 / 100.0;
+            for (sx, sy) in [(0.85, 1.0), (1.27, 1.6), (0.75, 0.75)] {
+                let f = Type::new(sx * s, sy * s, s);
+                assert!(f.cols.iter().chain(&f.rows).all(|v| v.fract() == 0.0), "{percent}%");
+                assert!(f.cols.windows(2).chain(f.rows.windows(2)).all(|w| w[1] > w[0]), "a dot vanished at {percent}%");
+                let strokes: Vec<f32> = (0..6).map(|i| f.cols[i + 2] - f.cols[i]).collect();
+                assert!(strokes.iter().all(|w| *w == strokes[0]), "{percent}%: {strokes:?}");
+                let row = |i: usize| f.rows[i + 1] - f.rows[i];
+                assert!([5, 6, 7, 8, 11].iter().all(|i| row(*i) == row(2)), "{percent}%");
+            }
+            // The longest values stay inside their cells.
+            let f = Type::new(1.27 * s, 1.6 * s, s);
+            assert!(10.0 * s + f.width("13:55:54") < CELL_W * s && 10.0 * s + f.width("14.2G") < NARROW_W * s, "{percent}%");
+        }
+    }
+
     #[test]
     fn output_is_valid_premultiplied_argb() {
         for scale in [0.75, 1.0, 1.25, 2.0, 5.0] {
@@ -553,8 +637,25 @@ mod tests {
         all.push(View { pulse: 255, ..view(4) });
         all.push(View { paused: true, bar: Bar::Above, ..view(1) });
         all.push(View { vertical: true, bar: Bar::Below, wide_bar: false, ..view(3) });
-        for (i, mut v) in all.into_iter().enumerate() {
-            v.scale = 2.0;
+        all.iter_mut().for_each(|v| v.scale = 2.0);
+        let metric = |label, value: &str| Cell { label, value: value.into(), tone: Tone::Normal, narrow: true };
+        for scale in [0.8, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5] {
+            let points = (0..60).map(|i| Some(0.5 + (i as f32 * 0.3).sin() * 0.3)).collect();
+            let mut v = View { scale, graphs: vec![graph(points); 3], bar: Bar::Below, ..view(4) };
+            v.cells.extend([metric("CPU", "98%"), metric("RAM", "14.2G"), metric("Temp", "71°C")]);
+            all.push(v);
+        }
+        // docs/overlay.png
+        let wave = |label, note: &str, mid: f32, swing: f32| Graph {
+            label,
+            note: note.into(),
+            points: (0..60).map(|i| Some(mid + ((i as f32 * 0.35).sin() + (i as f32 * 0.95).cos() * 0.5) * swing)).collect(),
+            alert: false,
+        };
+        let mut v = View { scale: 2.0, graphs: vec![wave("FPS", "min 131", 0.85, 0.05), wave("CPU", "max 54%", 0.4, 0.09), wave("GPU", "max 98%", 0.88, 0.05)], ..view(2) };
+        v.cells.extend([metric("FPS", "144"), metric("CPU", "37%"), metric("RAM", "14.2G"), metric("GPU", "96%"), metric("Temp", "71°C")]);
+        all.push(v);
+        for (i, v) in all.into_iter().enumerate() {
             let (w, h) = v.size();
             let bytes: Vec<u8> = v.draw().iter().flat_map(|p| p.to_le_bytes()).collect();
             std::fs::write(dir.join(format!("{i:02}_{w}x{h}.bgra")), bytes).unwrap();

@@ -253,9 +253,10 @@ impl eframe::App for Manager {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.sync(&ctx);
-        // Without the backdrop nothing would be behind the translucent colours.
+        // Without the backdrop nothing would be behind the translucent colours. With it, text has
+        // to stay readable even over a white wallpaper.
         let glass = self.glass();
-        let (side, main) = if glass { (SIDE.gamma_multiply(0.62), BG.gamma_multiply(0.76)) } else { (SIDE, BG) };
+        let (side, main) = if glass { (SIDE.gamma_multiply(0.80), BG.gamma_multiply(0.90)) } else { (SIDE, BG) };
         let (resizing, whole) = (resize_edges(&ctx), ctx.content_rect());
         title_bar(ui, Rect::from_min_size(whole.min, vec2(whole.width(), TITLE_H)), resizing);
         let frame = Frame::new().fill(side).inner_margin(Margin { left: 12, right: 12, top: 0, bottom: 14 });
@@ -1010,10 +1011,14 @@ impl Manager {
             self.digits = Some((text.into(), ui.ctx().load_texture("digits", image, TextureOptions::NEAREST)));
         }
         let Some((_, tex)) = &self.digits else { return };
+        let ppp = ui.ctx().pixels_per_point();
+        let px = (px * ppp).round() / ppp;
         // Rows 2-12 hold the glyphs; skip the empty rows around them.
         let uv = Rect::from_min_max(pos2(0.0, 2.0 / 16.0), pos2(1.0, 12.0 / 16.0));
         let (rect, r) = ui.allocate_exact_size(vec2(tex.resolution_vec2().x * px, 10.0 * px), Sense::hover());
         r.widget_info(|| WidgetInfo::labeled(Role::Label, true, text));
+        let snap = |v: f32| (v * ppp).round() / ppp;
+        let rect = Rect::from_min_size(pos2(snap(rect.min.x), snap(rect.min.y)), rect.size());
         ui.painter().image(tex.id(), rect, uv, color);
     }
 }

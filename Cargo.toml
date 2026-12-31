@@ -1,6 +1,6 @@
 [package]
 name = "fpsense"
-version = "1.0.0"
+version = "1.0.1"
 description = "Game test timer, performance overlay and crash recorder for Windows"
 license = "MIT"
 repository = "https://github.com/myjan22/fpsense"
