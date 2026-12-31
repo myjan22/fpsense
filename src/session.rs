@@ -96,8 +96,10 @@ pub enum Msg {
     /// Like Log, and counted as an error.
     Error(String),
     Event(Event),
-    /// Close this session and open a new one (the timer has already been restarted).
-    Reset { elapsed: i64 },
+    /// The timer left its idle state: time the log from here instead of from when the app got ready.
+    Begin,
+    /// Close this session and open a new one (the timer has already been replaced).
+    Next { elapsed: i64, why: &'static str },
     Quit(String),
 }
 
@@ -165,6 +167,8 @@ struct Session {
     csv: Option<File>,
     seq: u64,
     marks: u32,
+    /// Holds something worth keeping even if the timer never ran.
+    notable: bool,
     seen: HashMap<(String, u32), u32>,
 }
 
@@ -184,7 +188,7 @@ impl Session {
         };
         let live_path = dir.join(format!("{name}.live"));
         let live = File::create(&live_path)?;
-        let mut s = Session { log, live, live_path, csv: None, seq: 0, marks: 0, seen: HashMap::new() };
+        let mut s = Session { log, live, live_path, csv: None, seq: 0, marks: 0, notable: false, seen: HashMap::new() };
         s.write(now_ms(), t.elapsed(), "START", &format!("Mở phiên lúc {}", date_time(now_ms())))?;
         s.beat(t, shared.record_foreground.load(Relaxed))?;
         Ok(s)
@@ -221,6 +225,16 @@ impl Session {
         let Some(f) = &mut self.csv else { return Ok(()) };
         f.write_all(s.to_csv(&hms(now_ms()), t.elapsed()).as_bytes())?;
         f.sync_all()
+    }
+
+    /// Drops the log of a session in which nothing happened. The marker goes first: a log without
+    /// one is harmless, the reverse would be reported as a crash.
+    fn discard(self) -> io::Result<()> {
+        let path = self.live_path;
+        drop((self.live, self.log, self.csv));
+        fs::remove_file(&path)?;
+        let _ = fs::remove_file(path.with_extension("csv"));
+        fs::remove_file(path.with_extension("log"))
     }
 
     fn close(mut self, elapsed_ms: i64, errors: u32, why: &str) -> io::Result<()> {
@@ -264,14 +278,15 @@ pub fn worker(dir: PathBuf, shared: Arc<Shared>, rx: Receiver<Msg>) {
             (Err(RecvTimeoutError::Disconnected), _) => return,
             (Ok(Msg::Quit(why)), s) => {
                 if let Some(s) = s.take() {
-                    let _ = s.close(t.elapsed(), shared.errors.load(Relaxed), &why);
+                    let _ = if !t.begun && !s.notable { s.discard() } else { s.close(t.elapsed(), shared.errors.load(Relaxed), &why) };
                 }
                 return;
             }
-            (Ok(Msg::Reset { elapsed }), s) => {
+            (Ok(Msg::Next { elapsed, why }), s) => {
                 let errors = shared.errors.swap(0, Relaxed);
-                s.take().map_or(Ok(()), |s| s.close(elapsed, errors, "Reset"))
+                s.take().map_or(Ok(()), |s| s.close(elapsed, errors, why))
             }
+            (Ok(Msg::Begin), s) => s.take_if(|s| !s.notable).map_or(Ok(()), Session::discard),
             (Ok(Msg::Event(e)), _) if e.category() & shared.monitor.load(Relaxed) == 0 => Ok(()),
             (Ok(m), s) => {
                 let error = match &m {
@@ -295,6 +310,7 @@ pub fn worker(dir: PathBuf, shared: Arc<Shared>, rx: Receiver<Msg>) {
 
 fn log_msg(s: &mut Session, t: &Timer, m: Msg) -> io::Result<()> {
     let (wall, e) = (now_ms(), t.elapsed());
+    s.notable |= !matches!(m, Msg::Log("GAME", _));
     match m {
         Msg::Log("MARK", text) => {
             s.marks += 1;
@@ -315,7 +331,7 @@ fn log_msg(s: &mut Session, t: &Timer, m: Msg) -> io::Result<()> {
             let repeat = if n > 20 { format!(" (lần thứ {n})") } else { String::new() };
             s.write(ev.time, e, kind, &(ev.summary() + &repeat))
         }
-        Msg::Reset { .. } | Msg::Quit(_) => Ok(()),
+        Msg::Begin | Msg::Next { .. } | Msg::Quit(_) => Ok(()),
     }
 }
 
@@ -483,13 +499,14 @@ pub fn attach(pid: u32, shared: &Arc<Shared>, tx: Sender<Msg>, opened: impl FnOn
             CloseHandle(h as HANDLE);
             ok != 0
         };
-        // Only if no other game was attached meanwhile.
-        let _ = shared.attached.compare_exchange(pid, 0, Relaxed, Relaxed);
         let _ = tx.send(match code {
             _ if !ok => Msg::Log("WARN", format!("{name} đã thoát, không đọc được exit code")),
             0 => Msg::Log("GAME", format!("{name} thoát bình thường (exit code 0)")),
             c => Msg::Error(format!("{name} thoát bất thường, exit code {} (0x{c:08X}) {}", c as i32, events::ntstatus_name(c))),
         });
+        // Last, so that the line above is in the log before the session can be ended.
+        // Only if no other game was attached meanwhile.
+        let _ = shared.attached.compare_exchange(pid, 0, Relaxed, Relaxed);
     });
     true
 }
@@ -569,7 +586,7 @@ mod tests {
         let live = unfinished(&dir);
         assert_eq!(live.len(), 1);
         assert!(Beat::latest(&fs::read(&live[0]).unwrap()).unwrap().seq >= 2);
-        tx.send(Msg::Reset { elapsed: 1000 }).unwrap();
+        tx.send(Msg::Next { elapsed: 1000, why: "Kết thúc phiên" }).unwrap();
         tx.send(Msg::Quit("bye".into())).unwrap();
         h.join().unwrap();
         assert!(unfinished(&dir).is_empty());
@@ -578,8 +595,36 @@ mod tests {
         let text = fs::read_to_string(&logs[0]).unwrap();
         assert!(perf::read(&logs[0].with_extension("csv")).len() >= 2);
         assert!(text.contains("PERF   CPU 12%"), "{text}");
-        assert!(text.contains("MARK   #1 x") && text.contains("ERROR  boom") && text.contains("1 lỗi"), "{text}");
+        assert!(text.contains("MARK   #1 x") && text.contains("ERROR  boom") && text.contains("Kết thúc phiên | tổng 0:00:01 | 1 lỗi"), "{text}");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn idle_sessions_leave_no_log_unless_something_happened() {
+        let logs = |name: &str, begin: bool, msgs: Vec<Msg>| {
+            let dir = temp(name);
+            let shared = Arc::new(Shared::new());
+            let (tx, rx) = std::sync::mpsc::channel();
+            msgs.into_iter().for_each(|m| tx.send(m).unwrap());
+            if begin {
+                shared.timer.lock().unwrap().toggle();
+                tx.send(Msg::Begin).unwrap();
+            }
+            tx.send(Msg::Quit("bye".into())).unwrap();
+            worker(dir.clone(), shared, rx);
+            assert!(unfinished(&dir).is_empty());
+            let texts: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| fs::read_to_string(e.unwrap().path()).unwrap()).collect();
+            fs::remove_dir_all(dir).unwrap();
+            texts
+        };
+        let game = || Msg::Log("GAME", "game.exe thoát".into());
+        assert!(logs("idle", false, vec![game()]).is_empty());
+        assert_eq!(logs("idle-error", false, vec![Msg::Error("boom".into())]).len(), 1);
+        // The log starts with the timer, but keeps what was recorded while waiting for it.
+        let begun = logs("begin", true, vec![game()]);
+        assert!(begun.len() == 1 && !begun[0].contains("GAME"), "{begun:?}");
+        let begun = logs("begin-error", true, vec![Msg::Error("boom".into())]);
+        assert!(begun.len() == 1 && begun[0].contains("boom"), "{begun:?}");
     }
 
     #[test]

@@ -12,7 +12,7 @@ Chạy `fpsense.exe`. Chỉ một file, không cần cài đặt hay quyền adm
 
 | Tab | Chức năng |
 |---|---|
-| Tổng quan | Bật overlay, chọn game, chạy/dừng/reset đồng hồ, số liệu hiện tại, nhật ký phiên |
+| Tổng quan | Bật overlay, chọn game, chạy/dừng/reset đồng hồ, kết thúc phiên, số liệu hiện tại, nhật ký phiên |
 | Hiệu năng | Bật đo FPS, biểu đồ FPS/GPU/nhiệt độ/CPU/RAM của từng phiên, mở file CSV |
 | Overlay | Xem trước, theme, bố cục, kích thước, độ đậm nền, ô nào được hiện, khóa click |
 | Phím tắt | Đổi hoặc tắt từng phím, báo phím bị app khác chiếm |
@@ -32,7 +32,14 @@ Tab Tổng quan > **Chọn game**, rồi chọn process (ví dụ `gtav.exe`), h
 
 - Đồng hồ hiện thời gian process đã chạy, tính từ lúc game mở chứ không phải lúc chọn.
 - Game đóng thì đồng hồ dừng và log ghi exit code. Mở lại game thì app tự nhận và mở phiên mới.
+- **Kết thúc phiên khi game đóng** (mặc định bật): 10 giây sau khi game đóng, file log được đóng và đồng hồ về 0. Khoảng chờ này để log kịp nhận chi tiết crash mà Windows báo trễ.
 - FPS, CPU và RAM riêng của game được đo theo process này. Không chọn thì dùng cửa sổ đang mở.
+
+## Kết thúc phiên
+
+Bấm **Kết thúc phiên** ở tab Tổng quan, menu khay hệ thống, thanh nút trên overlay, hoặc `Ctrl+Alt+E`. File log được đóng, đồng hồ về 0 và chờ phiên sau. Khác với Reset, đồng hồ không tự chạy lại ngay.
+
+Trong lúc chờ app vẫn ghi lỗi và màn hình xanh. Nếu không có gì xảy ra thì không để lại file log nào.
 
 ## Fullscreen
 
@@ -64,6 +71,7 @@ App chỉ gửi chữ, RTSS mới là phần vẽ, nên vị trí, màu và cỡ
 |---|---|
 | `Ctrl+Alt+S` | Bắt đầu / tạm dừng |
 | `Ctrl+Alt+R` | Reset, mở phiên (file log) mới |
+| `Ctrl+Alt+E` | Kết thúc phiên |
 | `Ctrl+Alt+M` | Đánh dấu bug |
 | `Ctrl+Alt+G` | Chọn game đang mở |
 | `Ctrl+Alt+L` | Khóa overlay, click xuyên qua |

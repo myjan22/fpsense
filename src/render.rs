@@ -357,10 +357,11 @@ fn mix(a: u32, b: u32, k: f32) -> u32 {
     pack([0.0, 16.0, 8.0, 0.0].map(|sh| sh as u32).map(|sh| chan(a, sh) + (chan(b, sh) - chan(a, sh)) * k)) & 0xFF_FFFF
 }
 
-/// Button bar, left to right: pause, reset, mark, attach, lock, logs, menu.
-const ICONS: [[&str; 9]; 7] = [
+/// Button bar, left to right: pause, reset, end, mark, attach, lock, logs, menu.
+const ICONS: [[&str; 9]; 8] = [
     [".........", ".##...##.", ".##...##.", ".##...##.", ".##...##.", ".##...##.", ".##...##.", ".##...##.", "........."],
     ["..####..#", ".#....#.#", "#......##", "#....####", "#........", "#.......#", "#.......#", ".#.....#.", "..#####.."],
+    [".........", ".#######.", ".#######.", ".#######.", ".#######.", ".#######.", ".#######.", ".#######.", "........."],
     [".#.......", ".######..", ".#######.", ".########", ".#######.", ".######..", ".#.......", ".#.......", ".#......."],
     ["....#....", "..#####..", ".#..#..#.", ".#.....#.", "###.#.###", ".#.....#.", ".#..#..#.", "..#####..", "....#...."],
     ["...###...", "..#...#..", "..#...#..", ".#######.", ".#######.", ".###.###.", ".###.###.", ".#######.", "........."],
@@ -475,7 +476,7 @@ mod tests {
     fn every_label_has_glyphs() {
         for s in [
             "Elapsed", "Started", "Paused", "Errors", "Marks", "Marked", "Attached", "Failed", "Last run", "Log file",
-            "Pause", "Resume", "Reset", "Mark", "Attach", "Lock", "Logs", "Menu", "BSOD", "POWER", "FAIL", "Ready", "Waiting", "Closed", "FPS", "CPU", "RAM", "GPU", "Temp", "98%", "14.2G", "71°C", "min 92", "max 14.2G", "0123456789:-",
+            "Pause", "Resume", "Reset", "Mark", "Attach", "Lock", "Logs", "Menu", "BSOD", "POWER", "FAIL", "Ready", "Waiting", "Closed", "Ended", "End", "FPS", "CPU", "RAM", "GPU", "Temp", "98%", "14.2G", "71°C", "min 92", "max 14.2G", "0123456789:-",
         ] {
             for c in s.chars().filter(|c| *c != ' ') {
                 assert!(glyph(c).is_some(), "missing glyph {c:?}");
@@ -530,7 +531,7 @@ mod tests {
     fn buttons_are_hit_only_inside_the_bar() {
         let v = View { bar: Bar::Below, ..view(2) };
         assert_eq!(v.size(), (212, 70));
-        assert_eq!((v.button_at(0, 48), v.button_at(211, 69)), (Some(0), Some(6)));
+        assert_eq!((v.button_at(0, 48), v.button_at(211, 69)), (Some(0), Some(7)));
         assert_eq!((v.button_at(5, 47), v.button_at(212, 60), v.button_at(-1, 60)), (None, None, None));
         let v = View { bar: Bar::Above, ..view(2) };
         assert_eq!((v.button_at(5, 5), v.button_at(5, 30)), (Some(0), None));

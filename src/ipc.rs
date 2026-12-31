@@ -28,11 +28,12 @@ pub const MARK: u32 = 3;
 pub const ATTACH: u32 = 4;
 pub const LOCK: u32 = 5;
 pub const OVERLAY: u32 = 6;
-pub const HOTKEY_COMMANDS: [u32; HOTKEYS.len()] = [PAUSE, RESET, MARK, ATTACH, LOCK, OVERLAY];
+pub const HOTKEY_COMMANDS: [u32; HOTKEYS.len()] = [PAUSE, RESET, END, MARK, ATTACH, LOCK, OVERLAY];
 pub const MENU: u32 = 7;
 pub const QUIT: u32 = 8;
 pub const DISMISS_CRASH: u32 = 9;
 pub const DISMISS_COVERED: u32 = 10;
+pub const END: u32 = 11;
 /// OPEN + n opens the manager window on tab n.
 pub const OPEN: u32 = 20;
 pub const TAB_PERF: u32 = 1;
@@ -80,7 +81,7 @@ pub struct State {
     pub goto_tab: AtomicU32,
     /// Hotkeys as actually registered; 0 when that failed.
     pub hotkeys: [AtomicI32; HOTKEYS.len()],
-    /// Bumped on every reset of the timer.
+    /// Bumped whenever a session starts or ends.
     pub session: AtomicU32,
     /// The game: the attached process, else the one in the foreground.
     pub target_pid: AtomicU32,
@@ -181,7 +182,7 @@ pub fn single_instance(role: &str) -> bool {
 
 /// Maps the shared state for the lifetime of the process.
 pub fn state() -> Option<&'static State> {
-    let name = wide(&format!("Local\\FPSenseState4{}", instance()));
+    let name = wide(&format!("Local\\FPSenseState5{}", instance()));
     unsafe {
         let h = CreateFileMappingW(INVALID_HANDLE_VALUE, null(), PAGE_READWRITE, 0, size_of::<State>() as u32, name.as_ptr());
         if h.is_null() {

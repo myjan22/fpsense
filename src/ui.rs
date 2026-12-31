@@ -41,6 +41,7 @@ const TITLE_H: f32 = 34.0;
 const HOTKEY_NAMES: [(&str, &str); HOTKEYS.len()] = [
     ("Bắt đầu / tạm dừng", "Chạy hoặc dừng đồng hồ"),
     ("Reset", "Đóng phiên hiện tại, mở phiên và file log mới"),
+    ("Kết thúc phiên", "Đóng file log, đồng hồ về 0 và chờ phiên sau"),
     ("Đánh dấu bug", "Ghi thời điểm vừa gặp bug vào log"),
     ("Theo dõi game", "Bấm khi đang ở trong game để chọn game đó"),
     ("Khóa overlay", "Bật/tắt click xuyên qua overlay"),
@@ -377,9 +378,11 @@ impl Manager {
 
         let started = s.started.load(Relaxed);
         let paused = s.paused.load(Relaxed) != 0;
+        let closed = s.game.load(Relaxed) == ipc::GAME_CLOSED;
         card(ui, |ui| {
             let (color, text) = match () {
                 _ if started == 0 => (MUTED, "Chưa bắt đầu".to_string()),
+                _ if paused && closed => (AMBER, format!("Game đã đóng, bắt đầu lúc {}", util::hms(started))),
                 _ if paused => (AMBER, format!("Tạm dừng, bắt đầu lúc {}", util::hms(started))),
                 _ => (ACCENT, format!("Đang chạy, bắt đầu lúc {}", util::hms(started))),
             };
@@ -397,6 +400,9 @@ impl Manager {
                 if ui.add_enabled(started != 0, Button::new("Reset")).on_hover_text("Đóng phiên này và mở phiên mới").clicked() {
                     ipc::command(ipc::RESET);
                 }
+                if ui.add_enabled(started != 0, Button::new("Kết thúc phiên")).on_hover_text("Đóng file log và chờ phiên sau").clicked() {
+                    ipc::command(ipc::END);
+                }
                 if ui.button("Đánh dấu bug").clicked() {
                     ipc::command(ipc::MARK);
                 }
@@ -408,6 +414,17 @@ impl Manager {
                 });
             });
         });
+
+        let last = self.history.entries.iter().find(|e| e.outcome != Outcome::Running).filter(|_| started == 0);
+        if let Some((path, title, hint)) = last.map(|e| (e.path.clone(), format!("Phiên trước: {}", e.duration), format!("{}, {} lỗi, {} đánh dấu", e.title, e.errors, e.marks))) {
+            card(ui, |ui| {
+                if setting_row(ui, &title, &hint, |ui| ui.button("Xem log")).clicked() {
+                    self.selected = Some(path);
+                    self.only_problems = false;
+                    self.tab = ipc::TAB_HISTORY as usize;
+                }
+            });
+        }
 
         if self.cfg.on(Key::Metrics) {
             card(ui, |ui| {
@@ -630,6 +647,8 @@ impl Manager {
             .history
             .entries
             .iter()
+            // The log that waits for the next session is of interest once it holds an error.
+            .filter(|e| e.outcome != Outcome::Running || e.errors > 0 || self.state.started.load(Relaxed) != 0)
             .filter(|e| !self.only_problems || e.errors > 0 || !matches!(e.outcome, Outcome::Clean | Outcome::Running))
             .collect();
         if shown.is_empty() {
@@ -962,6 +981,7 @@ impl Manager {
                     self.programs_at = None;
                 }
             });
+            self.toggle_row(ui, Key::EndWithGame, "Kết thúc phiên khi game đóng", "Chờ 10 giây để ghi đủ lỗi, rồi đóng file log");
         });
     }
 

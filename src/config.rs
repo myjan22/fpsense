@@ -60,10 +60,12 @@ settings! {
     GraphGpu "graph_gpu" 1, 0, 1;
     GraphTemp "graph_temp" 0, 0, 1;
     Glass "glass" 1, 0, 1;
+    KeyEnd "key_end" CTRL_ALT | b'E' as i32, 0, 0xFFF;
+    EndWithGame "end_with_game" 1, 0, 1;
 }
 
 /// Hotkey settings in the order of `ipc::HOTKEY_COMMANDS`.
-pub const HOTKEYS: [Key; 6] = [Key::KeyPause, Key::KeyReset, Key::KeyMark, Key::KeyAttach, Key::KeyLock, Key::KeyOverlay];
+pub const HOTKEYS: [Key; 7] = [Key::KeyPause, Key::KeyReset, Key::KeyEnd, Key::KeyMark, Key::KeyAttach, Key::KeyLock, Key::KeyOverlay];
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Config(Vec<i32>);

@@ -29,8 +29,19 @@ const WM_TRAY: u32 = WM_APP + 1;
 const WM_SHOW_AGAIN: u32 = WM_APP + 2;
 
 /// Commands of the button bar with their hints, in the order of the icons in `render`.
-const BUTTONS: [(u32, &str); 7] =
-    [(PAUSE, "Pause"), (RESET, "Reset"), (MARK, "Mark"), (ATTACH, "Attach"), (LOCK, "Lock"), (OPEN + TAB_HISTORY, "Logs"), (MENU, "Menu")];
+const BUTTONS: [(u32, &str); 8] = [
+    (PAUSE, "Pause"),
+    (RESET, "Reset"),
+    (END, "End"),
+    (MARK, "Mark"),
+    (ATTACH, "Attach"),
+    (LOCK, "Lock"),
+    (OPEN + TAB_HISTORY, "Logs"),
+    (MENU, "Menu"),
+];
+/// How long a session stays open after its game closed. Windows reports a crash only some
+/// seconds later, and that belongs to the session; the game may also just be restarting.
+const END_DELAY: Duration = Duration::from_secs(10);
 /// Degrees at which laptop and desktop GPUs start to throttle.
 const HOT: f32 = 87.0;
 const PULSE: Duration = Duration::from_millis(1800);
@@ -64,6 +75,8 @@ struct App {
     /// Exe name of the chosen game, and when its current process was started (0: not running).
     game: RefCell<Option<String>>,
     game_started: Cell<i64>,
+    /// When the game closed, until its session has been dealt with.
+    game_closed: Cell<Option<Instant>>,
     next_scan: Cell<Option<Instant>>,
     /// Process the measurements belong to, with its name.
     target: RefCell<(u32, String)>,
@@ -179,6 +192,7 @@ fn run(dir: PathBuf, state: &'static State, background: bool) {
             retry: Cell::new(None),
             game: RefCell::new(game),
             game_started: Cell::new(0),
+            game_closed: Cell::new(None),
             next_scan: Cell::new(None),
             target: RefCell::new((0, String::new())),
             rtss: RefCell::new(None),
@@ -335,6 +349,7 @@ fn follow_game(app: &App, pid: u32, started: i64) -> bool {
         return false;
     }
     app.game_started.set(started);
+    app.game_closed.set(None);
     true
 }
 
@@ -342,18 +357,34 @@ fn forget_game(app: &App) {
     app.shared.attached.store(0, Relaxed);
     app.game.replace(None);
     app.game_started.set(0);
+    app.game_closed.set(None);
     let _ = std::fs::remove_file(ipc::game_file(&app.dir));
     app.state.revision.fetch_add(1, Relaxed);
 }
 
-/// Replaces the timer. An idle one has nothing worth a log file of its own.
+/// Replaces the timer, closing the running session if there is one.
 fn new_session(app: &App, timer: Timer) {
+    replace_timer(app, timer, "Reset");
+}
+
+fn replace_timer(app: &App, timer: Timer, why: &'static str) {
     let old = std::mem::replace(&mut *app.shared.timer.lock().unwrap(), timer);
-    app.marks.set(0);
-    app.state.session.fetch_add(1, Relaxed);
     if old.begun {
-        let _ = app.tx.send(Msg::Reset { elapsed: old.elapsed() });
+        app.marks.set(0);
+        let _ = app.tx.send(Msg::Next { elapsed: old.elapsed(), why });
+    } else if timer.begun {
+        let _ = app.tx.send(Msg::Begin);
     }
+    app.state.session.fetch_add(1, Relaxed);
+}
+
+/// Closes the session and waits for the next one. Errors are still recorded meanwhile.
+fn end_session(app: &App, why: &'static str) -> bool {
+    let begun = app.shared.timer.lock().unwrap().begun;
+    if begun {
+        replace_timer(app, Timer::idle(), why);
+    }
+    begun
 }
 
 /// Stops the clock when the game closes and picks it up again when it is started anew.
@@ -365,6 +396,14 @@ fn watch_game(app: &App) {
         let mut t = app.shared.timer.lock().unwrap();
         if !t.paused() {
             t.toggle();
+        }
+        app.game_closed.set(Some(Instant::now()));
+    }
+    if !running && app.game_closed.get().is_some_and(|t| t.elapsed() > END_DELAY) {
+        app.game_closed.set(None);
+        // Unless the clock was resumed by hand.
+        if app.on(Key::EndWithGame) && app.shared.timer.lock().unwrap().paused() {
+            end_session(app, "Game đã đóng");
         }
     }
     if !running && app.next_scan.get().is_none_or(|t| Instant::now() > t) {
@@ -489,11 +528,16 @@ fn start_if_idle(app: &App) {
     if app.game.borrow().is_some() {
         return; // the game's own start counts
     }
-    let mut t = app.shared.timer.lock().unwrap();
-    if !t.begun {
-        t.toggle();
-        let _ = app.tx.send(Msg::Log("TIMER", "Bắt đầu đếm".into()));
+    if !app.shared.timer.lock().unwrap().begun {
+        begin(app);
     }
+}
+
+/// Starts the idle timer. With a game running it tells how long that has been open.
+fn begin(app: &App) {
+    let started = app.game_started.get();
+    new_session(app, if started == 0 { Timer::start() } else { Timer::since(started) });
+    let _ = app.tx.send(Msg::Log("TIMER", "Bắt đầu đếm".into()));
 }
 
 fn show_overlay(app: &App, hwnd: HWND) {
@@ -630,10 +674,13 @@ fn command(app: &App, hwnd: HWND, id: u32) {
     match id {
         PAUSE => {
             let mut t = app.shared.timer.lock().unwrap();
-            let begun = t.begun;
-            t.toggle();
-            let what = if !begun { "Bắt đầu đếm" } else if t.paused() { "Tạm dừng" } else { "Tiếp tục" };
-            log("TIMER", what.into());
+            if t.begun {
+                t.toggle();
+                log("TIMER", if t.paused() { "Tạm dừng" } else { "Tiếp tục" }.into());
+            } else {
+                drop(t);
+                begin(app);
+            }
         }
         RESET => {
             *app.shared.last_crash.lock().unwrap() = None;
@@ -644,6 +691,11 @@ fn command(app: &App, hwnd: HWND, id: u32) {
                 started => Timer::since(started),
             };
             new_session(app, timer);
+        }
+        END => {
+            if end_session(app, "Kết thúc phiên") {
+                flash("Ended");
+            }
         }
         MARK => {
             let fg = if app.on(Key::RecordForeground) { process_name(foreground_pid()) } else { None };
@@ -691,6 +743,10 @@ fn menu(app: &App, hwnd: HWND) {
         sep();
         add(PAUSE, if !t.begun { "Bắt đầu" } else if t.paused() { "Tiếp tục" } else { "Tạm dừng" }, false);
         add(RESET, "Reset (phiên mới)", false);
+        add(END, "Kết thúc phiên", false);
+        if !t.begun {
+            EnableMenuItem(m, END, MF_BYCOMMAND | MF_GRAYED);
+        }
         add(MARK, "Đánh dấu bug", false);
         sep();
         add(OPEN + TAB_HISTORY, "Lịch sử lỗi", false);

@@ -14,6 +14,7 @@ FPSense writes what it measures to disk every second. When the computer goes dow
 
 - **Overlay.** Play time, FPS, CPU, RAM, GPU load and GPU temperature, with graphs of the last 60 seconds. Six themes, three layouts, and it can be locked so that clicks pass through.
 - **Follows a game.** Pick a process such as `gtav.exe` and the clock shows how long it has been running, counted from its real start. It picks the game up again when you restart it.
+- **Sessions.** Every test run has its own log. End one with a button or hotkey, or let it end by itself 10 seconds after the game closes, so that late crash reports from Windows are still included.
 - **Crash recorder.** Logs application crashes, GPU driver resets, hardware (WHEA), disk and out-of-memory errors as Windows reports them.
 - **Blue screens and power loss.** After the next start it reads the Windows event log and adds the stop code, a likely cause and the last measurements to the log of the interrupted session.
 - **Performance per session.** Charts, 1% low and a CSV file for every run.
