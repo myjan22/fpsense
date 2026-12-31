@@ -1,6 +1,6 @@
 [package]
 name = "fpsense"
-version = "2.0.0"
+version = "1.0.0"
 description = "Game test timer, performance overlay and crash recorder for Windows"
 license = "MIT"
 repository = "https://github.com/myjan22/fpsense"
@@ -8,13 +8,16 @@ edition = "2024"
 
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
+serde_json = "1"
 
 [dependencies.windows-sys]
 version = "0.101"
 features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
     "Win32_Security",
+    "Win32_Security_Cryptography",
     "Win32_System_EventLog",
     "Win32_Graphics_Dwm",
     "Win32_System_Diagnostics_Debug",

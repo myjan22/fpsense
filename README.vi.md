@@ -6,7 +6,7 @@
 
 Phần mềm đếm giờ và ghi lỗi khi test game (Windows, Rust): overlay đè lên game, tự ghi crash, lỗi driver và nguyên nhân máy sập (BSoD, mất điện, treo cứng).
 
-Chạy `fpsense.exe`. Chỉ một file, không cần cài đặt hay quyền admin.
+Tải `fpsense.exe` từ [bản phát hành mới nhất](https://github.com/myjan22/fpsense/releases/latest), để vào một thư mục riêng rồi chạy. Chỉ một file, không cần cài đặt hay quyền admin.
 
 ## Các tab
 
@@ -105,6 +105,12 @@ Lúc BSoD không app nào kịp ghi gì, nên app ghi "nhịp tim" xuống ổ �
 
 Windows có thể mất vài phút sau khi boot mới ghi xong thông tin BSoD, app sẽ tự chờ (tối đa khoảng 5 phút).
 Minidump thường cần quyền admin để đọc: tab Theo dõi lỗi > **Lấy minidump (admin)** để copy vào `logs`.
+
+## Cập nhật
+
+Khi mở cửa sổ (và mỗi ngày một lần nếu để mở), app hỏi GitHub có bản mới không. Có thì tab Tổng quan và Giới thiệu sẽ báo. App chỉ tải khi bạn bấm, kiểm tra kích thước và SHA-256, rồi cập nhật khi bạn bấm **Khởi động lại**. Đang có phiên chạy thì phải kết thúc phiên trước. Log và cài đặt được giữ nguyên.
+
+Tắt phần tự kiểm tra ở tab Giới thiệu > **Tự kiểm tra bản mới**. Ngoài việc này app không kết nối mạng, log và số liệu không được gửi đi đâu.
 
 ## Giới hạn
 

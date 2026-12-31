@@ -12,7 +12,10 @@ mod rtss;
 mod sensors;
 mod session;
 mod ui;
+mod update;
 mod util;
+
+use crate::core::Start;
 
 /// One executable, several roles: core (default), `--ui` manager window, `--collect-dumps` elevated helper.
 fn main() {
@@ -26,7 +29,8 @@ fn main() {
             ipc::set_instance(args.get(2).map_or(String::new(), |a| a.to_string_lossy().into_owned()));
             sensors::fps_main(number(1));
         }
-        Some("--background") => core::main(true),
-        _ => core::main(false),
+        Some("--background") => core::main(Start::Background),
+        Some("--updated") => core::main(Start::Updated),
+        _ => core::main(Start::Normal),
     }
 }

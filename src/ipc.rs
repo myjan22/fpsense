@@ -180,6 +180,22 @@ pub fn single_instance(role: &str) -> bool {
     }
 }
 
+/// Waits until no process holds the lock, or gives up after a while.
+pub fn wait_for_exit(role: &str) {
+    use windows_sys::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    let name = wide(&format!("Local\\FPSense{role}{}", instance()));
+    for _ in 0..300 {
+        unsafe {
+            let h = OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, 0, name.as_ptr());
+            if h.is_null() {
+                return;
+            }
+            CloseHandle(h);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+
 /// Maps the shared state for the lifetime of the process.
 pub fn state() -> Option<&'static State> {
     let name = wide(&format!("Local\\FPSenseState5{}", instance()));

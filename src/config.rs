@@ -62,6 +62,7 @@ settings! {
     Glass "glass" 1, 0, 1;
     KeyEnd "key_end" CTRL_ALT | b'E' as i32, 0, 0xFFF;
     EndWithGame "end_with_game" 1, 0, 1;
+    CheckUpdates "check_updates" 1, 0, 1;
 }
 
 /// Hotkey settings in the order of `ipc::HOTKEY_COMMANDS`.

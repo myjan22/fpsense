@@ -5,6 +5,7 @@ use crate::history::{Entry, History, Outcome, kind};
 use crate::ipc::{self, State};
 use crate::perf::{self, Row, Sample};
 use crate::render::{GRAPH_POINTS, Bar, Cell, LAYOUTS, Layout, THEMES, Tone, View, mask};
+use crate::update::{Step, Updater};
 use crate::{core, util};
 use eframe::egui::{self, *};
 use std::path::PathBuf;
@@ -34,6 +35,7 @@ const ALERT: Color32 = Color32::from_rgb(0xFF, 0x6B, 0x5E);
 const TABS: [&str; 8] = ["Tổng quan", "Hiệu năng", "Overlay", "Phím tắt", "Theo dõi lỗi", "Lịch sử", "Cài đặt", "Giới thiệu"];
 /// The same in Segoe Fluent Icons.
 const TAB_ICONS: [&str; TABS.len()] = ["\u{E80F}", "\u{E9D9}", "\u{E7F4}", "\u{E765}", "\u{EA18}", "\u{E81C}", "\u{E713}", "\u{E946}"];
+const TAB_ABOUT: usize = TABS.len() - 1;
 const ICON: &[u8] = include_bytes!("../assets/icon.png");
 const REPO: &str = env!("CARGO_PKG_REPOSITORY");
 /// Empty strip at the top that moves the window.
@@ -108,6 +110,9 @@ struct Manager {
     icon: Option<TextureHandle>,
     system: Vec<(&'static str, String)>,
     copied: Option<Instant>,
+    update: Updater,
+    /// The banner about a new version was closed.
+    update_later: bool,
     /// Whether the blurred backdrop was requested, and whether Windows provides it.
     glass: Option<(bool, bool)>,
     hwnd: HWND,
@@ -145,6 +150,8 @@ impl Manager {
             icon: None,
             system: Vec::new(),
             copied: None,
+            update: Updater::new(),
+            update_later: false,
             glass: None,
             hwnd: std::ptr::null_mut(),
         }
@@ -168,6 +175,9 @@ impl Manager {
         }
         if self.state.quit.load(Relaxed) != 0 {
             ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+        if self.cfg.on(Key::CheckUpdates) {
+            self.update.check_daily();
         }
         if ipc::core_window().is_null() {
             self.core_missing.get_or_insert_with(Instant::now);
@@ -363,6 +373,19 @@ impl Manager {
                 }
                 if !self.cfg.on(Key::Rtss) && ui.button("Cài đặt RTSS").clicked() {
                     self.tab = 2;
+                }
+            });
+        }
+        if let Step::Available(r) = self.update.step()
+            && !self.update_later
+        {
+            banner(ui, ACCENT, &format!("Đã có FPSense {}", r.version), concat!("Bạn đang dùng bản ", env!("CARGO_PKG_VERSION"), "."), |ui| {
+                if ui.button("Cập nhật").clicked() {
+                    self.update.download(r);
+                    self.tab = TAB_ABOUT;
+                }
+                if ui.button("Để sau").clicked() {
+                    self.update_later = true;
                 }
             });
         }
@@ -800,6 +823,9 @@ impl Manager {
             }
         });
 
+        section(ui, "Cập nhật");
+        self.update_card(ui);
+
         section(ui, "Vì sao tên là FPSense");
         card(ui, |ui| {
             let text = "FPS và sense: cảm nhận được game đang chạy ra sao. App đo mỗi giây và ghi xuống ổ đĩa, nên cả khi máy sập bạn vẫn biết chuyện xảy ra lúc nào, đang chạy game gì và máy nóng tới đâu.";
@@ -829,7 +855,7 @@ impl Manager {
 
         section(ui, "Quyền riêng tư");
         card(ui, |ui| {
-            let text = "Log và số liệu chỉ nằm trên máy bạn. App không kết nối mạng, không gửi dữ liệu và không can thiệp vào game.";
+            let text = "Log và số liệu chỉ nằm trên máy bạn. App chỉ kết nối tới GitHub để tìm và tải bản mới, không gửi log hay số liệu đi đâu và không can thiệp vào game.";
             ui.add(Label::new(text).wrap());
         });
 
@@ -842,6 +868,58 @@ impl Manager {
             fact(ui, "egui, eframe", "Giao diện cửa sổ, giấy phép MIT hoặc Apache 2.0");
             fact(ui, "windows-sys", "Gọi API của Windows, giấy phép MIT hoặc Apache 2.0");
             fact(ui, "Rust", "Ngôn ngữ và thư viện chuẩn, giấy phép MIT hoặc Apache 2.0");
+        });
+    }
+
+    fn update_card(&mut self, ui: &mut Ui) {
+        const NOW: &str = concat!("Đang dùng bản ", env!("CARGO_PKG_VERSION"));
+        let mb = |bytes: u64| format!("{:.1} MB", bytes as f32 / (1 << 20) as f32);
+        card(ui, |ui| {
+            match self.update.step() {
+                Step::Checking => setting_row(ui, "Đang kiểm tra...", NOW, |ui| drop(ui.spinner())),
+                Step::Available(r) => {
+                    let hint = format!("{NOW}, bản mới nặng {}", mb(r.size));
+                    setting_row(ui, &format!("Đã có bản {}", r.version), &hint, |ui| {
+                        if ui.add(primary("Tải bản mới")).clicked() {
+                            self.update.download(r);
+                        }
+                        if ui.button("Có gì mới").clicked() {
+                            core::shell("open", &format!("{REPO}/releases/latest"), None);
+                        }
+                    });
+                }
+                Step::Downloading(r) => {
+                    let hint = format!("{} / {}", mb(self.update.received()), mb(r.size));
+                    setting_row(ui, &format!("Đang tải bản {}", r.version), &hint, |ui| drop(ui.spinner()));
+                }
+                Step::Ready(r) => {
+                    // Restarting would cut the session short.
+                    let idle = self.state.started.load(Relaxed) == 0;
+                    let hint = if idle { "App tự mở lại sau vài giây" } else { "Kết thúc phiên đang chạy trước đã" };
+                    setting_row(ui, &format!("Bản {} đã sẵn sàng", r.version), hint, |ui| {
+                        if ui.add_enabled(idle, primary("Khởi động lại")).clicked() && self.update.install() {
+                            ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                        }
+                    });
+                }
+                Step::Failed(e) => setting_row(ui, "Chưa cập nhật được", &e, |ui| {
+                    if ui.button("Thử lại").clicked() {
+                        self.update.check();
+                    }
+                    if ui.button("Tải bằng trình duyệt").clicked() {
+                        core::shell("open", &format!("{REPO}/releases/latest"), None);
+                    }
+                }),
+                step @ (Step::Idle | Step::Latest) => {
+                    let title = if step == Step::Latest { "Bạn đang dùng bản mới nhất" } else { "Chưa kiểm tra" };
+                    setting_row(ui, title, NOW, |ui| {
+                        if ui.button("Kiểm tra").clicked() {
+                            self.update.check();
+                        }
+                    });
+                }
+            }
+            self.toggle_row(ui, Key::CheckUpdates, "Tự kiểm tra bản mới", "Khi mở cửa sổ này, và mỗi ngày một lần nếu để mở");
         });
     }
 

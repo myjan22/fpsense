@@ -18,10 +18,15 @@ FPSense writes what it measures to disk every second. When the computer goes dow
 - **Crash recorder.** Logs application crashes, GPU driver resets, hardware (WHEA), disk and out-of-memory errors as Windows reports them.
 - **Blue screens and power loss.** After the next start it reads the Windows event log and adds the stop code, a likely cause and the last measurements to the log of the interrupted session.
 - **Performance per session.** Charts, 1% low and a CSV file for every run.
+- **Updates.** Finds new releases on GitHub, and installs them when you ask it to.
 
 ![The Overlay tab](docs/window.png)
 
 The interface is in Vietnamese only for now.
+
+## Download
+
+Get `fpsense.exe` from the [latest release](https://github.com/myjan22/fpsense/releases/latest) and run it from a folder of its own. The exe is not signed, so Windows SmartScreen may warn the first time.
 
 ## Requirements
 
@@ -38,7 +43,9 @@ The interface is in Vietnamese only for now.
 
 ## Privacy
 
-Logs and measurements stay in the `logs` folder next to the exe, or in `%LOCALAPPDATA%\FPSense\logs` if that folder is not writable. FPSense makes no network connections.
+Logs and measurements stay in the `logs` folder next to the exe, or in `%LOCALAPPDATA%\FPSense\logs` if that folder is not writable. They are never sent anywhere.
+
+The only network connections go to GitHub: when the window opens, and once a day while it stays open, FPSense asks for the latest release. It downloads one only when you click, and checks its size and SHA-256 before installing. The check can be turned off in the About tab (Giới thiệu).
 
 ## Build
 
@@ -53,6 +60,17 @@ cargo build --release
 ```
 
 The result is `target\release\fpsense.exe`.
+
+## Releasing
+
+Raise `version` in `Cargo.toml` and build without the paths of your computer, which Rust otherwise puts in the exe:
+
+```powershell
+$env:CARGO_ENCODED_RUSTFLAGS = @("-Ctarget-feature=+crt-static", "--remap-path-prefix=$env:USERPROFILE\.cargo=cargo", "--remap-path-prefix=$PWD=fpsense") -join [char]31
+cargo build --release --target-dir target\release-build
+```
+
+The result is `target\release-build\release\fpsense.exe`. Publish a GitHub release tagged `v` plus that version (`v1.0.1`) with `fpsense.exe` attached under exactly that name. Installed copies find it through the latest release; pre-releases are ignored.
 
 ## How it works
 

@@ -105,8 +105,21 @@ impl App {
     }
 }
 
-/// `background`: started with Windows, so stay in the tray and do not start timing yet.
-pub fn main(background: bool) {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Start {
+    Normal,
+    /// With Windows: stay in the tray and do not start timing yet.
+    Background,
+    /// By the previous version, which is about to exit. Does not start timing either.
+    Updated,
+}
+
+pub fn main(start: Start) {
+    if start == Start::Updated {
+        ipc::wait_for_exit("Core");
+        ipc::wait_for_exit("Manager");
+    }
+    let background = start == Start::Background;
     if !single_instance("Core") {
         let h = core_window();
         if !background && !h.is_null() {
@@ -131,15 +144,16 @@ pub fn main(background: bool) {
     std::panic::set_hook(Box::new(move |p| {
         let _ = std::fs::write(&panic_file, format!("{} {p}", date_time(now_ms())));
     }));
-    run(dir, state, background);
+    crate::update::clean_up();
+    run(dir, state, start);
 }
 
-fn run(dir: PathBuf, state: &'static State, background: bool) {
+fn run(dir: PathBuf, state: &'static State, start: Start) {
     let cfg = Config::load(&dir);
     let old = session::unfinished(&dir);
     let shared = Arc::new(Shared::new());
     let game = ipc::chosen_game(&dir);
-    if cfg.on(Key::Overlay) && !background && game.is_none() {
+    if cfg.on(Key::Overlay) && start == Start::Normal && game.is_none() {
         *shared.timer.lock().unwrap() = Timer::start();
     }
     apply_monitoring(&cfg, &shared);
@@ -233,7 +247,7 @@ fn run(dir: PathBuf, state: &'static State, background: bool) {
         show_overlay(app, hwnd);
         register_hotkeys(app, hwnd, true);
         SetTimer(hwnd, 1, 100, None);
-        if !background {
+        if start != Start::Background {
             open_manager(app, 0);
         }
 
